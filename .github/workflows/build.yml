@@ -1,0 +1,62 @@
+name: Build OTT Roleplay APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM_COMMIT: be191e5d7c318ce0d8bb99ece44e6d91d7dadd79
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: ott
+      - name: Fetch upstream source (pinned)
+        run: |
+          git init up && cd up
+          git remote add origin https://github.com/ZalithLauncher/ZalithLauncher2.git
+          git fetch --depth 1 origin "$UPSTREAM_COMMIT"
+          git checkout FETCH_HEAD
+      - name: Apply OTT changes
+        env:
+          OTT_PANEL_URL: ${{ vars.OTT_PANEL_URL }}
+          OTT_SERVER_ADDRESS: ${{ vars.OTT_SERVER_ADDRESS || 'dode110.falixsrv.me:20220' }}
+          OTT_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: python3 -I ott/launcher/apply.py up
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Android NDK
+        run: |
+          ndk=$(ls -d "$ANDROID_HOME"/ndk/* 2>/dev/null | sort -V | tail -1)
+          if [ -z "$ndk" ] || [ ! -f "$ndk/source.properties" ]; then
+            sdkmanager --install "ndk;27.0.12077973"
+            ndk=$(ls -d "$ANDROID_HOME"/ndk/* | sort -V | tail -1)
+          fi
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+      - name: Build
+        working-directory: up
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          OAUTH_CLIENT_ID: ${{ secrets.OAUTH_CLIENT_ID }}
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
+        run: |
+          chmod +x gradlew
+          variant=Debug
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > ZalithLauncher/ott.jks
+            variant=Release
+          fi
+          ./gradlew "ZalithLauncher:assemble$variant" -Darch=arm64
+      - uses: actions/upload-artifact@v7
+        with:
+          name: OTT-Roleplay-APK
+          path: up/ZalithLauncher/build/outputs/apk/*/*.apk
+          if-no-files-found: error

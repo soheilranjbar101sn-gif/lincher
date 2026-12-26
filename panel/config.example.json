@@ -1,0 +1,10 @@
+{
+  "bind": "127.0.0.1",
+  "port": 8080,
+  "insecure_http": false,
+  "trust_proxy": true,
+  "myket": { "package": "ir.ott.roleplay", "token": "PUT-MYKET-ACCESS-TOKEN", "products": { "gold100": 100, "gold500": 500 } },
+  "providers": {
+    "falix": { "type": "falix", "url": "https://client.falixnodes.net/api/v2", "token": "PUT-FALIX-API-KEY-HERE" }
+  }
+}
