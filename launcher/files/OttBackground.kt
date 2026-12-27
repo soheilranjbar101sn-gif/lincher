@@ -1,14 +1,15 @@
 /* OTT Roleplay animated night-world background. GPL-3.0-or-later. */
 package com.movtery.zalithlauncher.ott
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -51,12 +52,20 @@ private fun DrawScope.hills(shift: Float, base: Float, height: Float, seed: Floa
 
 @Composable
 fun OttBackground(modifier: Modifier = Modifier) {
-    val motion = rememberInfiniteTransition(label = "ottBackground")
-    //one long loop; every speed below is a whole number of cycles so it never jumps
-    val time by motion.animateFloat(
-        0f, 1f, infiniteRepeatable(tween(96_000, easing = LinearEasing)), label = "time"
-    )
-    Canvas(modifier) {
+    //one 96 s loop, redrawn about 30 times a second to stay light on phones
+    var time by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        var last = 0L
+        while (true) {
+            withFrameNanos { now ->
+                if (now - last >= 32_000_000L) {
+                    last = now
+                    time = (now % 96_000_000_000L) / 96_000_000_000f
+                }
+            }
+        }
+    }
+    Canvas(modifier.graphicsLayer()) {
         val w = size.width
         val h = size.height
         val d = size.minDimension
@@ -70,7 +79,7 @@ fun OttBackground(modifier: Modifier = Modifier) {
         }
 
         //stars
-        repeat(70) { i ->
+        repeat(45) { i ->
             val twinkle = 0.5f + 0.5f * sin(TAU * (time * (20 + i % 17)) + i)
             drawCircle(Color.White.copy(alpha = 0.15f + 0.7f * twinkle), d * (0.002f + i % 3 * 0.0012f),
                 Offset(w * ((i * 0.618034f) % 1f), h * 0.65f * ((i * 0.381966f * 3f) % 1f)))

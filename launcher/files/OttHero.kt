@@ -244,9 +244,9 @@ fun OttHero(
                 }
             }
         }
-        //required by the upstream licence (GPL-3.0 section 7 terms)
+        //required by the upstream licence (GPL-3.0 section 7 terms): do not remove
         Text(
-            "نسخهٔ غیررسمی تغییریافته · Unofficial modified version of Zalith Launcher 2",
+            "لانچر OTT · نسخهٔ غیررسمی تغییریافته از یک پروژهٔ متن‌باز",
             color = Color.White.copy(alpha = 0.6f),
             style = MaterialTheme.typography.labelSmall
         )

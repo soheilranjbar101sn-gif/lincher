@@ -50,12 +50,14 @@ jobs:
           CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
         run: |
           chmod +x gradlew
-          variant=Debug
+          # always the optimised release build (much smoother than debug)
           if [ -n "$KEYSTORE_B64" ]; then
             printf '%s' "$KEYSTORE_B64" | base64 -d > ZalithLauncher/ott.jks
-            variant=Release
+          else
+            echo "::warning::No KEYSTORE_B64 secret: signed with a test key, not for publishing"
+            sed -i 's/signingConfigs.getByName("releaseBuild")/signingConfigs.getByName("debugBuild")/' ZalithLauncher/build.gradle.kts
           fi
-          ./gradlew "ZalithLauncher:assemble$variant" -Darch=arm64
+          ./gradlew ZalithLauncher:assembleRelease -Darch=arm64
       - uses: actions/upload-artifact@v7
         with:
           name: OTT-Roleplay-APK
