@@ -22,6 +22,7 @@ jobs:
           git checkout FETCH_HEAD
       - name: Apply OTT changes
         env:
+          CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
           OTT_PANEL_URL: ${{ vars.OTT_PANEL_URL }}
           OTT_SERVER_ADDRESS: ${{ vars.OTT_SERVER_ADDRESS || 'dode110.falixsrv.me:20220' }}
           OTT_SOURCE_URL: ${{ github.server_url }}/${{ github.repository }}

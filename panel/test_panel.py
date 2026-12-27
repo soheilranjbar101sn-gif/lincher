@@ -87,6 +87,18 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(sum(h["delta"] for h in u.call("/api/shop")[1]["history"]), 60)
         self.assertTrue(a.call("/api/admin/logs?q=coins")[1]["rows"])
         self.assertEqual(a.call("/api/admin/logs?q=%25")[1]["rows"], [])
+        # notifications, images, console, password reset, export
+        self.assertTrue(u.call("/api/shop")[1]["notes"])
+        self.assertEqual(a.call("/api/admin/notify", {"text": "=HYPERLINK(1)"})[0], 200)
+        self.assertEqual(a.call("/api/admin/items", {"title": "x", "price": 1, "image": "javascript:1"})[0], 400)
+        self.assertEqual(a.call("/api/admin/items", {"title": "x", "price": 1, "image": "data:image/jpeg;base64,AAAA"})[0], 200)
+        self.assertEqual(a.call(f"/api/admin/servers/{sid}/command", {"command": "say hi"})[0], 200)
+        self.assertEqual(calls[-1][2], {"command": "say hi"})
+        self.assertEqual(u.call(f"/api/admin/servers/{sid}/command", {"command": "op me"})[0], 403)
+        self.assertIn("command server", a.call("/api/admin/logs/export")[1]["csv"])
+        self.assertEqual(a.call(f"/api/admin/users/{uid}/password", {"new": "resetpass1"})[0], 200)
+        self.assertEqual(u.call("/api/me")[0], 401)
+        self.assertEqual(u.call("/api/login", {"name": "Player_1", "password": "resetpass1"})[0], 200)
         # myket
         p.CFG["myket"] = {"url": f"http://127.0.0.1:{host.server_port}", "package": "ir.ott.roleplay",
                           "token": "MK", "products": {"gold100": 100}}
@@ -99,7 +111,7 @@ class PanelTest(unittest.TestCase):
         self.assertEqual(u.call("/api/myket/verify", buy)[0], 409)
         p.myket_lookup = real
         self.assertEqual(u.call("/api/me")[1]["coins"], 160)
-        self.assertEqual(u.call("/api/password", {"old": "12345678", "new": "newpassword"})[0], 200)
+        self.assertEqual(u.call("/api/password", {"old": "resetpass1", "new": "newpassword"})[0], 200)
         self.assertEqual(a.call(f"/api/admin/users/{uid}/ban", {"banned": 1})[0], 200)
         self.assertEqual(u.call("/api/me")[0], 401)
         self.assertEqual([Client().call("/api/login", {"name": "x_x", "password": "wrongwrong"})[0] for _ in range(6)][-1], 429)

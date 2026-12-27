@@ -28,6 +28,22 @@ async function api(path, body) {
 async function act(path, body, ok = "انجام شد") {
   try { await api(path, body); toast(ok); await render(); } catch (e) { toast(e.message); }
 }
+// Shrinks the picture in the browser to a small JPEG, so uploads stay tiny.
+async function smallImage(file) {
+  if (!file || !file.size) return "";
+  const bmp = await createImageBitmap(file);
+  const k = Math.min(1, 256 / Math.max(bmp.width, bmp.height));
+  const c = el("canvas", { width: Math.round(bmp.width * k), height: Math.round(bmp.height * k) });
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+  for (const q of [0.85, 0.65, 0.45]) { const url = c.toDataURL("image/jpeg", q); if (url.length <= 28000) return url; }
+  throw new Error("تصویر خیلی سنگین است");
+}
+async function exportLogs() {
+  try {
+    const x = await api("admin/logs/export");
+    el("a", { href: URL.createObjectURL(new Blob(["\ufeff" + x.csv], { type: "text/csv" })), download: "ott-logs.csv" }).click();
+  } catch (e) { toast(e.message); }
+}
 // Two taps to confirm: the launcher's WebView has no confirm() dialog.
 function danger(label, run) {
   const b = el("button", { class: "red" }, label);
@@ -80,7 +96,8 @@ function auth() {
 async function shop() {
   const d = await api("shop");
   return [
-    ...d.items.map(i => card("🎁 " + i.title, el("p", {}, i.description), el("b", {}, `${i.price} سکه`), el("div", {},
+    d.notes.length > 0 && card("🔔 اعلان‌ها", d.notes.map(n => el("div", {}, n.text + " · ", el("small", {}, date(n.at))))),
+    ...d.items.map(i => card("🎁 " + i.title, i.image && el("img", { src: i.image, alt: "" }), el("p", {}, i.description), el("b", {}, `${i.price} سکه`), el("div", {},
       me.role === "player" && danger("خرید", () => act(`shop/${i.id}/buy`, {}, "سفارش ثبت شد"))))),
     card("سفارش‌های من", d.orders.length ? d.orders.map(o => el("div", {}, `#${o.id} ${o.title} — ${STATUS[o.status]}`)) : "هنوز خریدی نداری"),
     card("👛 تاریخچه کیف پول", d.history.length ? d.history.map(h => el("div", {}, `${h.delta > 0 ? "+" : ""}${h.delta} · ${h.reason} · `, el("small", {}, date(h.at)))) : "تراکنشی نیست"),
@@ -98,6 +115,7 @@ async function admin() {
     const x = await api(`admin/logs?page=${logPage}&q=${encodeURIComponent(logQuery)}`);
     return [card("گزارش فعالیت‌ها",
       form([["q", "جستجو: نام، IP یا کار", "text", logQuery]], "جستجو", v => { logQuery = v.q; logPage = 0; render(); }),
+      el("button", { onclick: exportLogs }, "⬇ خروجی CSV"),
       x.rows.map(a => el("div", {}, el("small", {}, `${date(a.at)} · ${a.who} · ${a.ip} · ${a.action}`))),
       logPage > 0 && el("button", { onclick: () => { logPage--; render(); } }, "جدیدتر"),
       x.more && el("button", { onclick: () => { logPage++; render(); } }, "قدیمی‌تر"))];
@@ -117,13 +135,17 @@ async function admin() {
       x.provider && el("div", {}, el("button", { onclick: () => act(`admin/servers/${x.id}/power`, { action: "start" }, "دستور روشن شدن ارسال شد") }, "▶ روشن"),
         danger("■ خاموش", () => act(`admin/servers/${x.id}/power`, { action: "stop" })),
         danger("↻ ری‌استارت", () => act(`admin/servers/${x.id}/power`, { action: "restart" }))),
+      x.provider && form([["command", "دستور کنسول، مثلاً say salam"]], "ارسال", v => act(`admin/servers/${x.id}/command`, v, "دستور ارسال شد")),
       danger("حذف", () => act(`admin/servers/${x.id}/delete`, {}))))
   ];
   if (tab === "a-shop") return [
     card("➕ آیتم جدید", form([["title", "نام آیتم"], ["description", "توضیح"], ["price", "قیمت (سکه)", "number"],
       ["command", "دستور تحویل، مثل: give {player} diamond 5"],
       ["server_id", "", "select", [["", "تحویل دستی"], ...d.servers.map(x => [x.id, x.name])]]],
-      "افزودن", v => act("admin/items", { ...v, price: Number(v.price), server_id: Number(v.server_id) }))),
+      "افزودن", async v => {
+        try { v.image = await smallImage($("#pic").files[0]); } catch (e) { return toast(e.message); }
+        act("admin/items", { ...v, price: Number(v.price), server_id: Number(v.server_id) });
+      }), el("label", {}, "تصویر آیتم (اختیاری)", el("input", { id: "pic", type: "file", accept: "image/*" }))),
     ...d.items.map(i => card(i.title, `${i.price} سکه`, el("div", { dir: "ltr" }, el("small", {}, i.command)),
       danger("حذف", () => act(`admin/items/${i.id}/delete`, {})))),
     card("سفارش‌ها", d.orders.map(o => el("div", {}, `#${o.id} ${o.name} ← ${o.title} (${STATUS[o.status]}) `,
@@ -134,11 +156,13 @@ async function admin() {
     el("input", { placeholder: "جستجوی پلیر…", oninput: e => document.querySelectorAll("#view > .card[data-name]").forEach(c => c.hidden = !c.dataset.name.includes(e.target.value.toLowerCase())) })),
     ...d.users.map(u => { const c = card(u.name + (u.banned ? " ⛔" : ""), `سکه: ${u.coins}`,
     form([["delta", "افزایش/کاهش سکه (مثلاً 100 یا -50)", "number"]], "اعمال", v => act(`admin/users/${u.id}/coins`, { delta: Number(v.delta) })),
+    form([["new", "رمز جدید برای پلیر", "password"]], "بازنشانی رمز", v => act(`admin/users/${u.id}/password`, v, "رمز عوض شد")),
     danger(u.banned ? "رفع تعلیق" : "تعلیق", () => act(`admin/users/${u.id}/ban`, { banned: u.banned ? 0 : 1 })));
       c.dataset.name = u.name.toLowerCase(); return c; })];
   const labels = { server_name: "نام سرور", server_address: "IP سرور اصلی", mc_version: "نسخه", announcement: "اطلاعیه", voice_host: "IP ویس (فعلاً خالی)", voice_port: "پورت ویس" };
   return [
-    card("⚙️ تنظیمات", form(Object.entries(labels).map(([k, l]) => [k, l, "text", s[k]]), "ذخیره", v => act("admin/settings", v)))
+    card("⚙️ تنظیمات", form(Object.entries(labels).map(([k, l]) => [k, l, "text", s[k]]), "ذخیره", v => act("admin/settings", v))),
+    card("🔔 اعلان به همه", form([["text", "متن اعلان"]], "ارسال", v => act("admin/notify", v, "ارسال شد")))
   ];
 }
 async function render() {

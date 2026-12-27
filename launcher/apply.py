@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turns a clean ZalithLauncher2 checkout (pinned commit) into OTT Roleplay (GPL-3.0, unofficial modified version).
 usage: apply.py <path-to-upstream-checkout>"""
-import os, re, shutil, sys
+import json, os, re, shutil, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -51,6 +51,7 @@ sub(gradle, 'keyAlias = "movtery_zalith"\n', 'keyAlias = "ott"\n')
 ott = JAVA / "ott"
 ott.mkdir(exist_ok=True)
 shutil.copy(HERE / "files/OttHero.kt", ott / "OttHero.kt")
+shutil.copy(HERE / "files/OttIntro.kt", ott / "OttIntro.kt")
 (ott / "OttConfig.kt").write_text(
     "package com.movtery.zalithlauncher.ott\n\nobject OttConfig {\n"
     f"    const val PANEL_URL = {kt(panel)}\n    const val SERVER_ADDRESS = {kt(address)}\n"
@@ -120,7 +121,7 @@ for old in RES.glob("mipmap-*dpi/ic_launcher*.webp"):
 for name in ("ic_launcher_foreground", "ic_launcher_monochrome"):
     for old in RES.glob(f"drawable*/{name}.*"):
         old.unlink()
-    shutil.copy(HERE / "files/ic_launcher_foreground.xml", RES / f"drawable/{name}.xml")
+    shutil.copy(HERE / f"files/{name}.xml", RES / f"drawable/{name}.xml")
 for old in RES.glob("drawable*/img_launcher.*"):
     old.unlink()
 shutil.copy(HERE / "files/ic_launcher_foreground.xml", RES / "drawable/img_launcher.xml")
@@ -129,8 +130,61 @@ for p in colors:
     s = p.read_text(encoding="utf-8")
     p.write_text(re.sub(r'(<color name="ic_launcher_background">)[^<]*', r"\g<1>#0B0716", s), encoding="utf-8")
 
-# 7) Persian menus (anything not listed falls back to English)
-fa = RES / "values-fa"
-fa.mkdir(exist_ok=True)
-shutil.copy(HERE / "files/strings-fa.xml", fa / "strings.xml")
+# 7) Persian everywhere, whatever the phone language: it replaces the default strings
+fa = json.loads((HERE / "files/fa.json").read_text(encoding="utf-8"))
+
+
+def android_escape(text):
+    if "<![CDATA[" in text or (text.startswith('"') and text.endswith('"') and len(text) > 1):
+        return text
+    text = re.sub(r"&(?!\w+;|#)", "&amp;", text)
+    parts = re.split(r"(<[^>]*>)", text)  # leave markup attributes alone
+    return "".join(p if p.startswith("<") else re.sub(r"(?<!\\)(['\"])", r"\\\1", p) for p in parts)
+
+
+entry = re.compile(r'(<(string|plurals|string-array)\s+name="([^"]+)"[^>]*?(?<!/)>)(.*?)(</\2>)', re.S)
+
+
+def translate(m):
+    head, tag, name, inner, tail = m.groups()
+    if tag == "string":
+        return head + (android_escape(fa[name]) if name in fa else inner) + tail
+    index = iter(range(10000))
+
+    def item(i):
+        key = f"{name}#{next(index)}"
+        return i.group(1) + (android_escape(fa[key]) if key in fa else i.group(2)) + i.group(3)
+
+    return head + re.sub(r"(<item[^>]*>)(.*?)(</item>)", item, inner, flags=re.S) + tail
+
+
+for filename in ("strings.xml", "terracotta.xml"):
+    path = RES / "values" / filename
+    s = re.sub(r"<!--.*?-->", "", path.read_text(encoding="utf-8"), flags=re.S)
+    path.write_text(entry.sub(translate, s), encoding="utf-8")
+    for other in RES.glob("values-*/" + filename):
+        other.unlink()
+
+# 8) no "test version" card (the licence-required "unofficial" line stays on the OTT banner)
+sub(JAVA / "ui/screens/content/home/HomeCards.kt",
+    "        if (BuildConfig.DEBUG) {\n            add(debugWarningCard())\n        }\n", "")
+
+# 9) CurseForge refuses requests without a private API key; Modrinth works without one
+if not os.environ.get("CURSEFORGE_API_KEY"):
+    misc = JAVA / "setting/MiscSettings.kt"
+    s = misc.read_text(encoding="utf-8")
+    s, n = re.subn(r'(enumSetting\("search\w+Platform", )Platform\.CURSEFORGE', r"\g<1>Platform.MODRINTH", s)
+    if n != 4:
+        sys.exit("patch failed: default platform")
+    misc.write_text(s, encoding="utf-8")
+    sub(JAVA / "ui/screens/content/download/addon/search/SearchIdScreen.kt",
+        "var platform by mutableStateOf(Platform.CURSEFORGE)", "var platform by mutableStateOf(Platform.MODRINTH)")
+
+# 10) start animation and splash icon
+sub(activity, "                ObserveFullScreenSetting(LauncherSettings.launcherFullScreen.state)\n",
+    """                ObserveFullScreenSetting(LauncherSettings.launcherFullScreen.state)
+                com.movtery.zalithlauncher.ott.OttIntro(Modifier.fillMaxSize().zIndex(100f))
+""")
+sub(activity, "import androidx.compose.ui.Modifier\n", "import androidx.compose.ui.Modifier\nimport androidx.compose.ui.zIndex\n")
+shutil.copy(HERE / "files/ic_launcher_foreground.xml", RES / "drawable/splash_launcher.xml")
 print("OTT Roleplay patches applied")

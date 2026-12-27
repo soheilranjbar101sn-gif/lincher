@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS sections(id INTEGER PRIMARY KEY, name TEXT NOT NULL, 
   position INTEGER NOT NULL DEFAULT 0, enabled INTEGER NOT NULL DEFAULT 1, maintenance INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL, delta INTEGER NOT NULL,
   reason TEXT NOT NULL, ref TEXT UNIQUE, at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS notes(id INTEGER PRIMARY KEY, user_id INTEGER, text TEXT NOT NULL, at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, at INTEGER, who TEXT, ip TEXT, action TEXT);
 """
@@ -69,6 +70,8 @@ def load_config():
         CFG["database"] = os.path.join(BASE, CFG["database"])
     con = sqlite3.connect(CFG["database"])
     con.executescript(SCHEMA)
+    if "image" not in [r[1] for r in con.execute("PRAGMA table_info(items)")]:
+        con.execute("ALTER TABLE items ADD COLUMN image TEXT NOT NULL DEFAULT ''")
     con.commit(); con.close()
     os.chmod(CFG["database"], 0o600)
 
@@ -332,7 +335,10 @@ def public_servers(req, body):
 @route("GET", "/api/shop", "any")
 def shop(req, body):
     with db() as con:
-        return {"items": [dict(r) for r in con.execute("SELECT id,title,description,price FROM items WHERE active=1")],
+        return {"items": [dict(r) for r in con.execute("SELECT id,title,description,price,image FROM items WHERE active=1")],
+                "notes": [dict(r) for r in con.execute(
+                    "SELECT text,at FROM notes WHERE user_id IS NULL OR user_id=? ORDER BY id DESC LIMIT 20",
+                    (req.user["id"],))],
                 "orders": [dict(r) for r in con.execute(
                     "SELECT id,title,price,status,created FROM orders WHERE user_id=? ORDER BY id DESC LIMIT 50",
                     (req.user["id"],))],
@@ -437,8 +443,12 @@ def add_item(req, body):
     command = text(body, "command", 200, False)
     if "\n" in command:
         raise Fail(400, "دستور باید یک خط باشد")
-    return admin_write(req, "add item", "INSERT INTO items(title,description,price,command,server_id) VALUES(?,?,?,?,?)",
-                       (text(body, "title", 60), text(body, "description", 300, False), number(body, "price"), command, sid))
+    image = text(body, "image", 28000, False)
+    if image and not re.fullmatch(r"data:image/jpeg;base64,[A-Za-z0-9+/]+={0,2}", image):
+        raise Fail(400, "تصویر نامعتبر است")
+    return admin_write(req, "add item", "INSERT INTO items(title,description,price,command,server_id,image) VALUES(?,?,?,?,?,?)",
+                       (text(body, "title", 60), text(body, "description", 300, False), number(body, "price"), command,
+                        sid, image))
 
 
 @route("POST", r"/api/admin/items/(\d{1,9})/delete", "admin")
@@ -480,6 +490,8 @@ def order_action(req, body, oid, action):
             ledger(con, o["user_id"], o["price"], f"برگشت سفارش {oid}")
         con.execute("UPDATE orders SET status=? WHERE id=?",
                     ("refunded" if action == "refund" else "delivered", oid))
+        con.execute("INSERT INTO notes(user_id,text,at) VALUES(?,?,?)", (o["user_id"], "سفارش «{}» {}".format(
+            o["title"], "برگشت خورد و سکه‌اش برگشت" if action == "refund" else "تحویل شد"), int(time.time())))
         audit(con, req, req.user["name"], f"{action} order {oid}")
     return {}
 
@@ -620,6 +632,54 @@ def myket_verify(req, body):
     return {"added": coins}
 
 
+@route("POST", "/api/admin/notify", "admin")
+def notify(req, body):
+    return admin_write(req, "notify all", "INSERT INTO notes(user_id,text,at) VALUES(NULL,?,?)",
+                       (text(body, "text", 300), int(time.time())))
+
+
+@route("POST", r"/api/admin/users/(\d{1,9})/password", "admin")
+def reset_password(req, body, uid):
+    new = body.get("new")
+    if not isinstance(new, str) or not 8 <= len(new) <= 128:
+        raise Fail(400, "رمز باید ۸ تا ۱۲۸ کاراکتر باشد")
+    stored = hash_pw(new)
+    with db(True) as con:
+        if not con.execute("UPDATE users SET pw=? WHERE id=? AND role='player'", (stored, uid)).rowcount:
+            raise Fail(404, "پیدا نشد")
+        con.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+        audit(con, req, req.user["name"], "reset password user " + uid)
+    return {}
+
+
+@route("POST", r"/api/admin/servers/(\d{1,9})/command", "admin")
+def console_command(req, body, sid):
+    command = text(body, "command", 200)
+    if "\n" in command:
+        raise Fail(400, "دستور باید یک خط باشد")
+    with db(True) as con:
+        server = con.execute("SELECT * FROM servers WHERE id=?", (sid,)).fetchone()
+        if not server:
+            raise Fail(404, "پیدا نشد")
+        audit(con, req, req.user["name"], f"command server {sid}: {command}")
+    provider_call(server, "command", command)
+    return {}
+
+
+@route("GET", "/api/admin/logs/export", "admin")
+def export_logs(req, body):
+    def cell(v):
+        s = str(v)
+        if s[:1] in ("=", "+", "-", "@", "\t", "\r"):
+            s = "'" + s  # spreadsheet programs must not run it as a formula
+        return '"' + s.replace('"', '""') + '"'
+    with db() as con:
+        rows = con.execute("SELECT at,who,ip,action FROM audit ORDER BY id DESC LIMIT 5000").fetchall()
+    lines = ["time,who,ip,action"] + [",".join(cell(v) for v in (
+        time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(r["at"])), r["who"], r["ip"], r["action"])) for r in rows]
+    return {"csv": "\n".join(lines)}
+
+
 # ---------- HTTP ----------
 STATIC = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css")}
@@ -633,7 +693,7 @@ class Handler(BaseHTTPRequestHandler):
         for k, v in (("Content-Type", ctype + "; charset=utf-8"), ("Content-Length", str(len(data))),
                      ("X-Content-Type-Options", "nosniff"), ("Referrer-Policy", "no-referrer"),
                      ("Cache-Control", "no-store"),
-                     ("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")):
+                     ("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")):
             self.send_header(k, v)
         if not CFG["insecure_http"]:
             self.send_header("Strict-Transport-Security", "max-age=31536000")
