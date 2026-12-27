@@ -187,4 +187,31 @@ sub(activity, "                ObserveFullScreenSetting(LauncherSettings.launche
 """)
 sub(activity, "import androidx.compose.ui.Modifier\n", "import androidx.compose.ui.Modifier\nimport androidx.compose.ui.zIndex\n")
 shutil.copy(HERE / "files/ic_launcher_foreground.xml", RES / "drawable/splash_launcher.xml")
+# 11) animated background (a picture or video chosen by the player still wins) and dark look
+shutil.copy(HERE / "files/OttBackground.kt", ott / "OttBackground.kt")
+main_screen = JAVA / "ui/screens/main/MainScreen.kt"
+sub(main_screen, """    } else backgroundColor()
+""", """    } else if (com.movtery.zalithlauncher.setting.enums.isLauncherInDarkTheme()) {
+        backgroundColor().copy(alpha = 0.12f)
+    } else backgroundColor()
+""")
+sub(activity, """                    Background(
+                        modifier = Modifier.fillMaxSize(),
+                        viewModel = backgroundViewModel
+                    )
+""", """                    Background(
+                        modifier = Modifier.fillMaxSize(),
+                        viewModel = backgroundViewModel
+                    )
+                    if (!backgroundViewModel.isValid &&
+                        com.movtery.zalithlauncher.setting.enums.isLauncherInDarkTheme()
+                    ) {
+                        com.movtery.zalithlauncher.ott.OttBackground(Modifier.fillMaxSize())
+                    }
+""")
+# cards become translucent so the world shows through them
+sub(JAVA / "viewmodel/BackgroundViewModel.kt",
+    "return LocalBackgroundViewModel.current?.isValid == true && LauncherSettings.launcherBackgroundOpacity.state < 100",
+    "return LauncherSettings.launcherBackgroundOpacity.state < 100")
+sub(settings, 'enumSetting("launcherDarkMode", DarkMode.FollowSystem)', 'enumSetting("launcherDarkMode", DarkMode.Enable)')
 print("OTT Roleplay patches applied")

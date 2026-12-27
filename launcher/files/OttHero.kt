@@ -37,6 +37,17 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.res.painterResource
+import com.movtery.zalithlauncher.R
 import com.movtery.zalithlauncher.game.version.installed.Version
 import com.movtery.zalithlauncher.game.version.installed.VersionsManager
 import com.movtery.zalithlauncher.game.version.multiplayer.AllServers
@@ -128,58 +139,90 @@ fun OttHero(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
             .clip(RoundedCornerShape(22.dp))
             .drawBehind {
-                drawRect(Brush.linearGradient(listOf(Color(0xFF2E1065), Color(0xFF0B0716), Color(0xFF083344))))
-                //floating blocks
-                repeat(14) { i ->
-                    val t = (phase + i * 0.137f) % 1f
-                    val side = (6 + i % 4 * 4).dp.toPx()
-                    drawRect(
-                        color = listOf(Color(0xFFA78BFA), Color(0xFF22D3EE), Color(0xFFF472B6))[i % 3]
-                            .copy(alpha = 0.45f * (1f - t)),
-                        topLeft = Offset(size.width * ((i * 0.618f) % 1f), size.height * (1f - t)),
-                        size = androidx.compose.ui.geometry.Size(side, side)
+                drawRect(Brush.linearGradient(listOf(Color(0xE62E1065), Color(0xB30B0716), Color(0xE6083344))))
+                //a light sweeping across the card
+                val x = size.width * (phase * 2.4f - 0.7f)
+                drawRect(
+                    Brush.linearGradient(
+                        listOf(Color.Transparent, Color(0x22FFFFFF), Color.Transparent),
+                        Offset(x, 0f), Offset(x + size.width * 0.3f, size.height)
                     )
-                }
+                )
+                //glowing border whose colours travel around it
+                val shift = size.width * phase * 2f
+                drawRoundRect(
+                    Brush.linearGradient(
+                        listOf(Color(0xFFA855F7), Color(0xFF22D3EE), Color(0xFFF472B6), Color(0xFFA855F7)),
+                        Offset(shift, 0f), Offset(shift + size.width, 0f), TileMode.Repeated
+                    ),
+                    cornerRadius = CornerRadius(22.dp.toPx()), style = Stroke(4.dp.toPx())
+                )
             }
-            .padding(14.dp),
+            .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(
-            "OTT رول پلی",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Black,
-            color = Color.White
-        )
-        if (remote.news.isNotEmpty()) {
-            Text(remote.news, color = Color.White, maxLines = 2, style = MaterialTheme.typography.bodySmall)
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                modifier = Modifier.graphicsLayer {
-                    scaleX = pulse
-                    scaleY = pulse
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF7C3AED), contentColor = Color.White),
-                enabled = target == null || remote.address.isNotEmpty(),
-                onClick = {
-                    val version = target
-                    if (version == null) {
-                        onInstall()
-                    } else scope.launch {
-                        addToServerList(version, remote.address)
-                        VersionsManager.saveVersion(version)
-                        onPlay(version, remote.address)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Image(
+                painterResource(R.drawable.ic_launcher_foreground),
+                contentDescription = null,
+                modifier = Modifier
+                    .size(84.dp)
+                    .graphicsLayer {
+                        scaleX = 1.3f * pulse
+                        scaleY = 1.3f * pulse
                     }
-                }
-            ) {
-                Text(if (target == null) "نصب ${OttConfig.MC_VERSION}" else "▶ ورود به سرور")
-            }
-            if (OttConfig.PANEL_URL.isNotEmpty()) {
-                OutlinedButton(onClick = { onOpenShop(OttConfig.PANEL_URL) }) {
-                    Text("فروشگاه و حساب من", color = Color.White)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    "OTT رول پلی",
+                    style = MaterialTheme.typography.headlineMedium.copy(
+                        brush = Brush.linearGradient(listOf(Color.White, Color(0xFF67E8F9), Color(0xFFE9D5FF)))
+                    ),
+                    fontWeight = FontWeight.Black
+                )
+                Text(
+                    remote.news.ifEmpty { "دنیای خودت را بساز، نقش خودت را بازی کن" },
+                    color = Color.White.copy(alpha = 0.85f), maxLines = 2,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Button(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = pulse
+                                scaleY = pulse
+                            }
+                            .background(
+                                Brush.horizontalGradient(listOf(Color(0xFF9333EA), Color(0xFFDB2777))),
+                                CircleShape
+                            ),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 32.dp),
+                        enabled = target == null || remote.address.isNotEmpty(),
+                        onClick = {
+                            val version = target
+                            if (version == null) {
+                                onInstall()
+                            } else scope.launch {
+                                addToServerList(version, remote.address)
+                                VersionsManager.saveVersion(version)
+                                onPlay(version, remote.address)
+                            }
+                        }
+                    ) {
+                        Text(
+                            if (target == null) "⬇ نصب ${OttConfig.MC_VERSION}" else "▶ ورود به سرور",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (OttConfig.PANEL_URL.isNotEmpty()) {
+                        OutlinedButton(onClick = { onOpenShop(OttConfig.PANEL_URL) }) {
+                            Text("🛒 فروشگاه و حساب من", color = Color.White)
+                        }
+                    }
                 }
             }
         }
